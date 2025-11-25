@@ -241,16 +241,302 @@ func TestUnmarshalGraphQL_pointerWithInlineFragment(t *testing.T) {
 	}
 }
 
-func TestUnmarshalGraphQL_unexportedField(t *testing.T) {
+func TestUnmarshalGraphQL_skipUnknown(t *testing.T) {
 	type query struct {
-		foo graphql.String
+		KnownField1 struct {
+			KnownValue1 graphql.String
+		}
+		KnownField2 struct {
+			KnownValue2 graphql.String
+		}
 	}
-	err := jsonutil.UnmarshalGraphQL([]byte(`{"foo": "bar"}`), new(query))
-	if err == nil {
-		t.Fatal("got error: nil, want: non-nil")
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"knownField1": {
+			"knownValue1": "test1"
+		},
+		"unknownField": {
+			"unknownValue": "testUnknown"
+		},
+		"knownField2": {
+			"knownValue2": "test2"
+		}
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got, want := err.Error(), "struct field for \"foo\" doesn't exist in any of 1 places to unmarshal"; got != want {
-		t.Errorf("got error: %v, want: %v", got, want)
+	var want query
+	want.KnownField1.KnownValue1 = "test1"
+	want.KnownField2.KnownValue2 = "test2"
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownPrimitive(t *testing.T) {
+	type query struct {
+		Known1 graphql.String
+		Known2 graphql.Int
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"known1": "value1",
+		"unknownString": "ignored",
+		"unknownNumber": 42,
+		"unknownBool": true,
+		"unknownNull": null,
+		"known2": 100
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Known1: "value1",
+		Known2: 100,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownArray(t *testing.T) {
+	type query struct {
+		KnownField graphql.String
+		KnownArray []graphql.String
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"knownField": "test",
+		"unknownArray": ["item1", "item2", "item3"],
+		"knownArray": ["a", "b"]
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		KnownField: "test",
+		KnownArray: []graphql.String{"a", "b"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownNestedArrays(t *testing.T) {
+	type query struct {
+		Known graphql.String
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"known": "value",
+		"unknownNestedArray": [
+			["a", "b"],
+			["c", "d"],
+			[1, 2, 3]
+		]
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Known: "value",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownDeeplyNested(t *testing.T) {
+	type query struct {
+		Known graphql.String
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"known": "value",
+		"unknownDeep": {
+			"level1": {
+				"level2": {
+					"level3": {
+						"level4": "deep"
+					}
+				}
+			}
+		}
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Known: "value",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownMixedNesting(t *testing.T) {
+	type query struct {
+		Field1 graphql.String
+		Field2 graphql.String
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"field1": "first",
+		"unknownComplex": {
+			"objects": [
+				{"name": "obj1", "values": [1, 2, 3]},
+				{"name": "obj2", "nested": {"deep": true}}
+			],
+			"primitive": "text",
+			"number": 42
+		},
+		"field2": "second"
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Field1: "first",
+		Field2: "second",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownInNestedStruct(t *testing.T) {
+	type query struct {
+		Known struct {
+			KnownNested  graphql.String
+			AnotherKnown graphql.Int
+		}
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"known": {
+			"knownNested": "value",
+			"unknownNested": "ignored",
+			"unknownObject": {
+				"field": "value"
+			},
+			"anotherKnown": 42
+		}
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want query
+	want.Known.KnownNested = "value"
+	want.Known.AnotherKnown = 42
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownEmptyObject(t *testing.T) {
+	type query struct {
+		Known graphql.String
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"known": "value",
+		"unknownEmpty": {}
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Known: "value",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownEmptyArray(t *testing.T) {
+	type query struct {
+		Known graphql.String
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"known": "value",
+		"unknownEmptyArray": []
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Known: "value",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipMultipleUnknownFields(t *testing.T) {
+	type query struct {
+		Known1 graphql.String
+		Known2 graphql.String
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"unknown1": "ignore1",
+		"known1": "value1",
+		"unknown2": {"nested": "object"},
+		"unknown3": [1, 2, 3],
+		"known2": "value2",
+		"unknown4": true
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Known1: "value1",
+		Known2: "value2",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
+	}
+}
+
+func TestUnmarshalGraphQL_skipUnknownWithArrayOfObjects(t *testing.T) {
+	type query struct {
+		Items []struct {
+			Name  graphql.String
+			Value graphql.Int
+		}
+	}
+	var got query
+	err := jsonutil.UnmarshalGraphQL([]byte(`{
+		"items": [
+			{
+				"name": "item1",
+				"value": 10,
+				"unknownField": "ignored"
+			},
+			{
+				"name": "item2",
+				"unknownNested": {
+					"deep": "value"
+				},
+				"value": 20
+			}
+		]
+	}`), &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := query{
+		Items: []struct {
+			Name  graphql.String
+			Value graphql.Int
+		}{
+			{Name: "item1", Value: 10},
+			{Name: "item2", Value: 20},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Error("not equal")
 	}
 }
 
