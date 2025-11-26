@@ -102,7 +102,14 @@ func (d *decoder) decode() error {
 				d.vs[i] = append(d.vs[i], f)
 			}
 			if !someFieldExist {
-				return fmt.Errorf("struct field for %q doesn't exist in any of %v places to unmarshal", key, len(d.vs))
+				// Unknown field - skip its value entirely and continue to next key.
+				err := d.skipValue()
+				if err != nil {
+					return err
+				}
+				// Pop the invalid field values we pushed onto the stacks.
+				d.popAllVs()
+				continue
 			}
 
 			// We've just consumed the current token, which was the key.
@@ -250,6 +257,46 @@ func (d *decoder) popAllVs() {
 		}
 	}
 	d.vs = nonEmpty
+}
+
+// skipValue skips over a complete JSON value by consuming tokens from the tokenizer.
+// It handles nested structures (objects and arrays) and primitive values.
+func (d *decoder) skipValue() error {
+	tok, err := d.tokenizer.Token()
+	if err != nil {
+		return err
+	}
+
+	switch tok := tok.(type) {
+	case string, json.Number, bool, nil:
+		// Primitive value - already consumed, nothing more to do.
+		return nil
+	case json.Delim:
+		switch tok {
+		case '{', '[':
+			// Start of object or array - need to skip until matching close delimiter.
+			depth := 1
+			for depth > 0 {
+				tok, err := d.tokenizer.Token()
+				if err != nil {
+					return err
+				}
+				if delim, ok := tok.(json.Delim); ok {
+					switch delim {
+					case '{', '[':
+						depth++
+					case '}', ']':
+						depth--
+					}
+				}
+			}
+			return nil
+		default:
+			return fmt.Errorf("unexpected delimiter %v when skipping value", tok)
+		}
+	default:
+		return fmt.Errorf("unexpected token type when skipping value: %T", tok)
+	}
 }
 
 // fieldByGraphQLName returns an exported struct field of struct v
