@@ -33,18 +33,27 @@ func NewClient(url string, httpClient *http.Client) *Client {
 // with a query derived from q, populating the response into it.
 // q should be a pointer to struct that corresponds to the GraphQL schema.
 func (c *Client) Query(ctx context.Context, q any, variables map[string]any) error {
-	return c.do(ctx, queryOperation, q, variables)
+	return c.do(ctx, queryOperation, q, variables, decodeReflection)
+}
+
+// QueryJSON behaves like Query but decodes the response data with the standard
+// encoding/json package instead of the reflection-based graphql decoder. It is far
+// cheaper for large responses, but only valid for queries whose response keys match
+// their struct's json tags — notably NOT queries using named inline fragments
+// ("... on Type"), which encoding/json cannot flatten into the parent object.
+func (c *Client) QueryJSON(ctx context.Context, q any, variables map[string]any) error {
+	return c.do(ctx, queryOperation, q, variables, decodeStdJSON)
 }
 
 // Mutate executes a single GraphQL mutation request,
 // with a mutation derived from m, populating the response into it.
 // m should be a pointer to struct that corresponds to the GraphQL schema.
 func (c *Client) Mutate(ctx context.Context, m any, variables map[string]any) error {
-	return c.do(ctx, mutationOperation, m, variables)
+	return c.do(ctx, mutationOperation, m, variables, decodeReflection)
 }
 
 // do executes a single GraphQL operation.
-func (c *Client) do(ctx context.Context, op operationType, v any, variables map[string]any) error {
+func (c *Client) do(ctx context.Context, op operationType, v any, variables map[string]any, decode decodeMode) error {
 	var query string
 	switch op {
 	case queryOperation:
@@ -89,7 +98,13 @@ func (c *Client) do(ctx context.Context, op operationType, v any, variables map[
 		return err
 	}
 	if out.Data != nil {
-		err := jsonutil.UnmarshalGraphQL(*out.Data, v)
+		var err error
+		switch decode {
+		case decodeStdJSON:
+			err = json.Unmarshal(*out.Data, v)
+		default:
+			err = jsonutil.UnmarshalGraphQL(*out.Data, v)
+		}
 		if err != nil {
 			// TODO: Consider including response body in returned error, if deemed helpful.
 			return err
@@ -124,4 +139,12 @@ const (
 	queryOperation operationType = iota
 	mutationOperation
 	//subscriptionOperation // Unused.
+)
+
+// decodeMode selects how the response data is unmarshaled into the result struct.
+type decodeMode uint8
+
+const (
+	decodeReflection decodeMode = iota // reflection-based graphql decoder (jsonutil)
+	decodeStdJSON                      // standard encoding/json
 )
